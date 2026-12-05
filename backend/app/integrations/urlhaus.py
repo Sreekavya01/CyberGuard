@@ -198,6 +198,23 @@ class URLhausThreatStore:
             "updatedAt": firestore.SERVER_TIMESTAMP,
         }
 
+    @staticmethod
+    def _alert_document_from_threat(threat_document_id, threat):
+        """Build the existing alert schema from an already stored URLhaus threat."""
+        host = threat.get("host") or threat.get("malwareUrl") or "the stored URLhaus record"
+        return {
+            "title": "New URLhaus malware URL observed",
+            "detail": f"URLhaus observed a malware-distribution URL on {host}",
+            "priority": "Unknown",
+            "read": False,
+            "source": "URLhaus",
+            "category": threat.get("category") or "Malware",
+            "threatId": threat_document_id,
+            "externalId": threat.get("externalId"),
+            "createdAt": firestore.SERVER_TIMESTAMP,
+            "updatedAt": firestore.SERVER_TIMESTAMP,
+        }
+
     def save_many(self, records, deadline=None):
         started = time.monotonic()
         if not records:
@@ -232,21 +249,28 @@ class URLhausThreatStore:
         read_seconds = time.monotonic() - read_started
 
         pending = [(document_id, record) for document_id, record in unique.items() if document_id not in existing_threats]
+        missing_alerts = [
+            (document_id, record)
+            for document_id, record in unique.items()
+            if document_id in existing_threats and self.alert_id(document_id) not in existing_alerts
+        ]
         imported = 0
         alerts_imported = 0
         write_started = time.monotonic()
         batch_size = max(settings.FIRESTORE_BATCH_SIZE, 1)
         try:
-            for offset in range(0, len(pending), batch_size):
-                chunk = pending[offset:offset + batch_size]
+            alert_work = [(document_id, record, True) for document_id, record in pending]
+            alert_work.extend((document_id, record, False) for document_id, record in missing_alerts)
+            for offset in range(0, len(alert_work), batch_size):
+                chunk = alert_work[offset:offset + batch_size]
                 batch = client.batch()
-                for document_id, record in chunk:
-                    batch.create(references[document_id], self._document(record))
-                    if self.alert_id(document_id) not in existing_alerts:
-                        batch.create(alert_references[document_id], self._alert_document(record, document_id))
+                for document_id, record, is_new_threat in chunk:
+                    if is_new_threat:
+                        batch.create(references[document_id], self._document(record))
+                    batch.create(alert_references[document_id], self._alert_document(record, document_id))
                 batch.commit(timeout=_remaining_timeout(deadline, settings.FIRESTORE_WRITE_TIMEOUT_SECONDS))
-                imported += len(chunk)
-                alerts_imported += sum(1 for document_id, _ in chunk if self.alert_id(document_id) not in existing_alerts)
+                imported += sum(1 for _, _, is_new_threat in chunk if is_new_threat)
+                alerts_imported += len(chunk)
         except AlreadyExists as error:
             logger.warning("Firestore batch encountered a concurrent duplicate; no batch import count was reported")
             raise FirestoreIngestionError("Firestore reported a concurrent duplicate during batch creation; retry the import safely.") from error
@@ -258,6 +282,83 @@ class URLhausThreatStore:
         alert_duplicates = len(existing_alerts)
         logger.info("URLhaus Firestore ingestion confirmed imported=%s duplicates=%s alerts_imported=%s alert_duplicates=%s read_seconds=%.3f write_seconds=%.3f total_seconds=%.3f", imported, duplicates, alerts_imported, alert_duplicates, read_seconds, write_seconds, time.monotonic() - started)
         return {"imported": imported, "duplicates": duplicates, "alerts_imported": alerts_imported, "alert_duplicates": alert_duplicates, "firestore_read_seconds": round(read_seconds, 3), "firestore_write_seconds": round(write_seconds, 3)}
+
+    def backfill_missing_alerts(self, dry_run=True, deadline=None):
+        """Backfill deterministic alerts for stored URLhaus threats.
+
+        The operation is dry-run by default. It only considers documents whose
+        source metadata identifies URLhaus and never changes existing threats.
+        """
+        started = time.monotonic()
+        try:
+            client = self.client_factory()
+            threat_snapshots = list(client.collection("threats").stream(
+                timeout=_remaining_timeout(deadline, settings.FIRESTORE_READ_TIMEOUT_SECONDS)
+            ))
+        except Exception as error:
+            logger.warning("URLhaus alert backfill read failed details=%s", _safe_exception_chain(error))
+            raise FirestoreIngestionError("Firestore could not read URLhaus threats for alert backfill.") from error
+
+        candidates = {
+            snapshot.id: snapshot.to_dict()
+            for snapshot in threat_snapshots
+            if isinstance(snapshot.to_dict(), dict)
+            and (
+                snapshot.to_dict().get("source") == "URLhaus"
+                or snapshot.to_dict().get("externalSource") == "URLhaus"
+            )
+        }
+        if not candidates:
+            return {"candidates": 0, "missing_alerts": 0, "created": 0, "dry_run": dry_run, "seconds": round(time.monotonic() - started, 3)}
+
+        alert_references = {
+            document_id: client.collection("alerts").document(self.alert_id(document_id))
+            for document_id in candidates
+        }
+        try:
+            snapshots = client.get_all(
+                list(alert_references.values()),
+                timeout=_remaining_timeout(deadline, settings.FIRESTORE_READ_TIMEOUT_SECONDS),
+            )
+            existing_alert_ids = {snapshot.id for snapshot in snapshots if snapshot.exists}
+        except Exception as error:
+            logger.warning("URLhaus alert backfill duplicate check failed details=%s", _safe_exception_chain(error))
+            raise FirestoreIngestionError("Firestore could not check existing alerts for backfill.") from error
+
+        missing = [
+            (document_id, candidates[document_id])
+            for document_id in candidates
+            if self.alert_id(document_id) not in existing_alert_ids
+        ]
+        created = 0
+        if not dry_run:
+            try:
+                for offset in range(0, len(missing), max(settings.FIRESTORE_BATCH_SIZE, 1)):
+                    chunk = missing[offset:offset + max(settings.FIRESTORE_BATCH_SIZE, 1)]
+                    batch = client.batch()
+                    for document_id, threat in chunk:
+                        batch.create(
+                            alert_references[document_id],
+                            self._alert_document_from_threat(document_id, threat),
+                        )
+                    batch.commit(timeout=_remaining_timeout(deadline, settings.FIRESTORE_WRITE_TIMEOUT_SECONDS))
+                    created += len(chunk)
+            except AlreadyExists as error:
+                logger.warning("URLhaus alert backfill encountered a concurrent duplicate")
+                raise FirestoreIngestionError("An alert was created concurrently; rerun the dry-run before retrying.") from error
+            except Exception as error:
+                logger.warning("URLhaus alert backfill write failed details=%s", _safe_exception_chain(error))
+                raise FirestoreIngestionError("Firestore did not confirm all URLhaus alert backfill writes.") from error
+
+        result = {
+            "candidates": len(candidates),
+            "missing_alerts": len(missing),
+            "created": created,
+            "dry_run": dry_run,
+            "seconds": round(time.monotonic() - started, 3),
+        }
+        logger.info("URLhaus alert backfill completed result=%s", result)
+        return result
 
     def save(self, record):
         result = self.save_many([record])

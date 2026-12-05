@@ -34,9 +34,13 @@ class FakeStore:
 
 
 class FakeSnapshot:
-    def __init__(self, document_id, exists):
+    def __init__(self, document_id, exists, data=None):
         self.id = document_id
         self.exists = exists
+        self._data = data or {}
+
+    def to_dict(self):
+        return self._data
 
 
 class FakeReference:
@@ -56,9 +60,10 @@ class FakeBatch:
 
 
 class FakeFirestoreClient:
-    def __init__(self, existing_ids=None):
+    def __init__(self, existing_ids=None, threat_snapshots=None):
         self.batch_instance = FakeBatch()
         self.existing_ids = set(existing_ids or [])
+        self.threat_snapshots = threat_snapshots or []
 
     def collection(self, _name):
         return self
@@ -68,6 +73,9 @@ class FakeFirestoreClient:
 
     def get_all(self, references, timeout=None):
         return [FakeSnapshot(reference.id, reference.id in self.existing_ids) for reference in references]
+
+    def stream(self, timeout=None):
+        return iter(self.threat_snapshots)
 
     def batch(self):
         return self.batch_instance
@@ -127,6 +135,43 @@ class URLhausTests(unittest.TestCase):
         self.assertEqual(result["duplicates"], 1)
         self.assertEqual(result["alerts_imported"], 0)
         self.assertEqual(len(client.batch_instance.created), 0)
+
+    def test_firestore_store_creates_alert_for_existing_threat_without_alert(self):
+        record = {"url": "https://example.test/a", "threat": "malware_download", "urlhaus_id": 1}
+        threat_id = URLhausThreatStore.document_id(record)
+        client = FakeFirestoreClient({threat_id})
+        result = URLhausThreatStore(client_factory=lambda: client).save_many([record])
+        self.assertEqual(result["imported"], 0)
+        self.assertEqual(result["duplicates"], 1)
+        self.assertEqual(result["alerts_imported"], 1)
+        self.assertEqual(len(client.batch_instance.created), 1)
+        self.assertEqual(client.batch_instance.created[0][0].id, URLhausThreatStore.alert_id(threat_id))
+
+    def test_backfill_dry_run_reports_missing_alert_without_writing(self):
+        threat_id = "urlhaus-existing"
+        threat = {"source": "URLhaus", "category": "Malware", "host": "example.test", "externalId": 1}
+        snapshot = FakeSnapshot(threat_id, True, threat)
+        client = FakeFirestoreClient(threat_snapshots=[snapshot])
+        result = URLhausThreatStore(client_factory=lambda: client).backfill_missing_alerts(dry_run=True)
+        self.assertEqual(result["candidates"], 1)
+        self.assertEqual(result["missing_alerts"], 1)
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(len(client.batch_instance.created), 0)
+
+    def test_backfill_apply_creates_idempotent_alert(self):
+        threat_id = "urlhaus-existing"
+        threat = {"source": "URLhaus", "category": "Malware", "host": "example.test", "externalId": 1}
+        snapshot = FakeSnapshot(threat_id, True, threat)
+        client = FakeFirestoreClient(threat_snapshots=[snapshot])
+        store = URLhausThreatStore(client_factory=lambda: client)
+        result = store.backfill_missing_alerts(dry_run=False)
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(len(client.batch_instance.created), 1)
+        client.existing_ids.add(URLhausThreatStore.alert_id(threat_id))
+        result = store.backfill_missing_alerts(dry_run=False)
+        self.assertEqual(result["missing_alerts"], 0)
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(len(client.batch_instance.created), 1)
 
     def test_mark_alert_read_updates_only_requested_alert(self):
         class FakeAlertReference:
