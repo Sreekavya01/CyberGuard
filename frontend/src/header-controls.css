@@ -1,0 +1,270 @@
+.menu-toggle {
+  display: grid;
+  cursor: pointer;
+  flex: none;
+}
+
+/* Dashboard-wide date selection was removed; page-specific filters remain available. */
+.date-menu {
+  display: none !important;
+}
+
+.header-menu {
+  position: relative;
+  z-index: 20;
+}
+
+.date-trigger,
+.profile-trigger {
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+.date-trigger:hover,
+.profile-trigger:hover,
+.date-trigger[aria-expanded='true'],
+.profile-trigger[aria-expanded='true'] {
+  border-color: #294965;
+  background: #10263a;
+  color: #e8f6ff;
+}
+
+.profile-trigger {
+  padding: 3px 7px 3px 3px;
+  text-align: left;
+}
+
+.header-dropdown {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 260px;
+  padding: 15px;
+  background: #0c1b2c;
+  border: 1px solid #315676;
+  border-radius: 10px;
+  box-shadow: 0 18px 45px #0009;
+  color: #dbe8f7;
+  z-index: 60;
+}
+
+.header-dropdown h3 {
+  margin: 4px 0 5px;
+  font-size: 14px;
+}
+
+.header-dropdown p {
+  margin: 0 0 12px;
+  color: #7890aa;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dropdown-eyebrow {
+  color: #5c83a8;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+}
+
+.date-dropdown input {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid #1c3853;
+  border-radius: 6px;
+  background: #091828;
+  color: #d8e8f7;
+  color-scheme: dark;
+  font-size: 11px;
+}
+
+.date-dropdown .text-action {
+  margin-top: 10px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.profile-dropdown {
+  width: 285px;
+  padding: 10px;
+}
+
+.profile-dropdown-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 5px 12px;
+  border-bottom: 1px solid #1b3650;
+}
+
+.profile-dropdown-head b,
+.profile-dropdown-head small,
+.profile-account span,
+.profile-account small {
+  display: block;
+}
+
+.profile-dropdown-head b {
+  color: #edf7ff;
+  font-size: 12px;
+}
+
+.profile-dropdown-head small,
+.profile-account small {
+  margin-top: 3px;
+  color: #7188a1;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.profile-account {
+  padding: 12px 5px;
+  color: #b9cde0;
+  font-size: 10px;
+}
+
+.profile-dropdown a,
+.profile-dropdown > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #a8bdd1;
+  font-size: 11px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.profile-dropdown a:hover,
+.profile-dropdown > button:hover {
+  background: #142c42;
+  color: #effaff;
+}
+
+.profile-dropdown > button {
+  color: #ff9caf;
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+.dashboard-actions,
+.snapshot-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.snapshot-export {
+  position: relative;
+  z-index: 1;
+}
+
+.snapshot-export .outline-btn {
+  position: relative;
+  z-index: 2;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.snapshot-status {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.snapshot-status.success {
+  color: #8de7c2;
+}
+
+.snapshot-status.error {
+  color: #ff9caf;
+}
+
+.urlhaus-ingestion {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.urlhaus-ingestion .primary-btn {
+  justify-self: start;
+}
+
+.urlhaus-result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: #8de7c2;
+  font-size: 10px;
+}
+
+.urlhaus-result b {
+  color: #e7fff5;
+  margin-left: 3px;
+}
+
+.urlhaus-ingestion .firestore-notice {
+  margin: 0;
+}
+
+@media (max-width: 850px) {
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 9;
+    width: 100%;
+    border: 0;
+    background: #02091488;
+    cursor: pointer;
+  }
+
+  .header-dropdown {
+    position: fixed;
+    top: 78px;
+    right: 14px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .top-actions .date-menu .date-trigger {
+    display: flex;
+  }
+}
+
+@media (max-width: 600px) {
+  .date-menu {
+    display: block;
+  }
+
+  .date-trigger {
+    display: flex !important;
+    padding: 7px;
+  }
+
+  .top-actions {
+    position: relative;
+    z-index: 15;
+  }
+
+  .profile-dropdown {
+    right: 0;
+  }
+
+  .dashboard-actions,
+  .snapshot-export {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .snapshot-status {
+    width: 100%;
+  }
+}

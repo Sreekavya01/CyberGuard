@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "source_id": "uci-sms-spam-collection",
+      "path": "raw/uci_sms_spam_collection.tsv",
+      "format": "tsv",
+      "header": "none",
+      "column_names": ["category", "text"],
+      "text_columns": ["text"],
+      "category_column": "category",
+      "label_map": {
+        "spam": "Spam",
+        "ham": null
+      },
+      "source_url": "https://archive.ics.uci.edu/dataset/228/sms",
+      "license": "CC BY 4.0",
+      "citation": "Almeida, T. and Hidalgo, J. (2011), SMS Spam Collection, UCI Machine Learning Repository, DOI 10.24432/C5CC84."
+    },
+    {
+      "source_id": "seven-phishing-email-datasets",
+      "path": "raw/phishing_email.csv",
+      "format": "csv",
+      "text_columns": ["Email Text"],
+      "category_column": "Email Type",
+      "label_map": {
+        "Phishing": "Phishing",
+        "Safe": null,
+        "Legitimate": null
+      },
+      "source_url": "https://doi.org/10.6084/m9.figshare.25432108",
+      "license": "CC BY 4.0; verify any upstream corpus terms before redistribution",
+      "citation": "Champa, A. I., Rabbi, M. F., and Zibran, M. F. (2024), Curated datasets and feature analysis for phishing email detection with machine learning, IEEE ICMI."
+    },
+    {
+      "source_id": "brandefense-malware-families",
+      "path": "raw/brandefense-malware.csv",
+      "format": "csv",
+      "text_columns": ["summary"],
+      "fixed_category": "Malware",
+      "label_basis": "The publisher's malware.csv file contains malware-family profiles; the source file semantics provide the explicit label.",
+      "source_url": "https://github.com/BRANDEFENSE/threat-actor-dataset/blob/main/data/malware.csv",
+      "license": "CC BY 4.0",
+      "citation": "Brandefense Research Team, Threat Actor Dataset, malware.csv."
+    },
+    {
+      "source_id": "brandefense-ransomware-groups",
+      "path": "raw/brandefense-ransomware-groups.csv",
+      "format": "csv",
+      "text_columns": ["summary"],
+      "fixed_category": "Ransomware",
+      "label_basis": "The publisher's ransomware-groups.csv file contains ransomware-group profiles; the source file semantics provide the explicit label.",
+      "source_url": "https://github.com/BRANDEFENSE/threat-actor-dataset/blob/main/data/ransomware-groups.csv",
+      "license": "CC BY 4.0",
+      "citation": "Brandefense Research Team, Threat Actor Dataset, ransomware-groups.csv."
+    }
+  ]
+}

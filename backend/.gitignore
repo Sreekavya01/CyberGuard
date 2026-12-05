@@ -1,0 +1,15 @@
+.venv/
+.env
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+*.secrets
+__pycache__/
+*.py[cod]
+.pytest_cache/
+artifacts/*.joblib
+data/raw/
+data/prepared/

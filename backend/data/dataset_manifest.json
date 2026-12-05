@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "source_id": "uci-sms-spam-collection",
+      "path": "raw/SMSSpamCollection",
+      "format": "tsv",
+      "header": "none",
+      "column_names": ["category", "text"],
+      "text_columns": ["text"],
+      "category_column": "category",
+      "label_map": {
+        "spam": "Spam",
+        "ham": null
+      },
+      "source_url": "https://archive.ics.uci.edu/dataset/228/sms",
+      "license": "CC BY 4.0",
+      "citation": "Almeida, T. and Hidalgo, J. (2011), SMS Spam Collection, UCI Machine Learning Repository, DOI 10.24432/C5CC84."
+    }
+  ]
+}
