@@ -1,8 +1,11 @@
 import unittest
 from unittest.mock import patch
 
+from firebase_admin import auth
+
 from app import create_app
 from app.config import settings
+from app.firebase.admin import FirebaseAuthenticationError, verify_request_token
 from app.integrations.urlhaus import URLhausClient, URLhausConfigurationError, URLhausThreatStore, ingest_recent_urlhaus_records
 
 
@@ -82,13 +85,117 @@ class FakeFirestoreClient:
 
 
 class URLhausTests(unittest.TestCase):
+    def test_urlhaus_client_bypasses_inherited_proxy_by_default(self):
+        client = URLhausClient()
+        self.assertFalse(client.session.trust_env)
+
+    def test_firebase_auth_hosts_are_added_to_proxy_bypass_without_exposing_secrets(self):
+        with patch.dict("os.environ", {"NO_PROXY": "localhost", "no_proxy": "localhost"}, clear=False):
+            with patch("app.firebase.admin.get_firebase_app", return_value=object()), patch(
+                "app.firebase.admin.auth.verify_id_token", return_value={"uid": "test-user"}
+            ):
+                verify_request_token("Bearer test-token")
+
+            self.assertIn("localhost", __import__("os").environ["NO_PROXY"])
+            self.assertIn("www.googleapis.com", __import__("os").environ["NO_PROXY"])
+            self.assertIn("identitytoolkit.googleapis.com", __import__("os").environ["NO_PROXY"])
+
+    def test_firebase_token_verification_accepts_bearer_token(self):
+        with patch("app.firebase.admin.get_firebase_app", return_value=object()), patch(
+            "app.firebase.admin.auth.verify_id_token", return_value={"uid": "test-user"}
+        ) as verify:
+            result = verify_request_token("Bearer test-token")
+        self.assertEqual(result["uid"], "test-user")
+        verify.assert_called_once()
+        self.assertEqual(verify.call_args.args[0], "test-token")
+        self.assertTrue(verify.call_args.kwargs["check_revoked"])
+
+    def test_firebase_token_verification_rejects_expired_token(self):
+        with patch("app.firebase.admin.get_firebase_app", return_value=object()), patch(
+            "app.firebase.admin.auth.verify_id_token",
+            side_effect=auth.ExpiredIdTokenError("expired", None),
+        ):
+            with self.assertRaises(FirebaseAuthenticationError):
+                verify_request_token("Bearer expired-token")
+
+    def test_firebase_token_verification_rejects_invalid_token(self):
+        with patch("app.firebase.admin.get_firebase_app", return_value=object()), patch(
+            "app.firebase.admin.auth.verify_id_token", side_effect=auth.InvalidIdTokenError("invalid")
+        ):
+            with self.assertRaises(FirebaseAuthenticationError):
+                verify_request_token("Bearer invalid-token")
+
+    def test_firebase_token_verification_rejects_revoked_token(self):
+        with patch("app.firebase.admin.get_firebase_app", return_value=object()), patch(
+            "app.firebase.admin.auth.verify_id_token",
+            side_effect=auth.RevokedIdTokenError("revoked"),
+        ):
+            with self.assertRaises(FirebaseAuthenticationError):
+                verify_request_token("Bearer revoked-token")
+
+    def test_firebase_auth_service_failure_is_not_reported_as_invalid_token(self):
+        from app.firebase.admin import FirebaseConfigurationError
+
+        with patch("app.firebase.admin.get_firebase_app", return_value=object()), patch(
+            "app.firebase.admin.auth.verify_id_token",
+            side_effect=auth.CertificateFetchError("certificate service unavailable", None),
+        ):
+            with self.assertRaises(FirebaseConfigurationError):
+                verify_request_token("Bearer test-token")
+
     def test_ingestion_endpoint_requires_firebase_authentication(self):
         response = create_app().test_client().post("/api/ingest/urlhaus")
         self.assertEqual(response.status_code, 401)
 
+    def test_authenticated_urlhaus_ingestion_request_is_accepted(self):
+        with patch("app.routes.urlhaus.verify_request_token", return_value={"uid": "test-user"}), patch(
+            "app.routes.urlhaus.ingest_recent_urlhaus_records",
+            return_value={"fetched": 0, "imported": 0, "duplicates": 0, "alerts_imported": 0},
+        ):
+            response = create_app().test_client().post(
+                "/api/ingest/urlhaus", headers={"Authorization": "Bearer test-token"}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["source"], "URLhaus")
+
     def test_mark_alert_read_requires_firebase_authentication(self):
         response = create_app().test_client().patch("/api/alerts/alert-test/read")
         self.assertEqual(response.status_code, 401)
+
+    def test_mark_alert_read_returns_401_for_revoked_token(self):
+        with patch(
+            "app.routes.alerts.verify_request_token",
+            side_effect=FirebaseAuthenticationError("revoked"),
+        ):
+            response = create_app().test_client().patch(
+                "/api/alerts/alert-test/read",
+                headers={"Authorization": "Bearer revoked-token"},
+            )
+        self.assertEqual(response.status_code, 401)
+
+    def test_urlhaus_returns_401_for_expired_token(self):
+        with patch(
+            "app.routes.urlhaus.verify_request_token",
+            side_effect=FirebaseAuthenticationError("expired"),
+        ):
+            response = create_app().test_client().post(
+                "/api/ingest/urlhaus",
+                headers={"Authorization": "Bearer expired-token"},
+            )
+        self.assertEqual(response.status_code, 401)
+
+    def test_mark_alert_read_patch_preflight_allows_configured_local_origin(self):
+        response = create_app().test_client().options(
+            "/api/alerts/alert-test/read",
+            headers={
+                "Origin": "http://127.0.0.1:5173",
+                "Access-Control-Request-Method": "PATCH",
+                "Access-Control-Request-Headers": "authorization",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), "http://127.0.0.1:5173")
+        self.assertIn("PATCH", response.headers.get("Access-Control-Allow-Methods", ""))
 
     def test_missing_auth_key_is_safe(self):
         with patch.object(settings, "ABUSECH_AUTH_KEY", ""):

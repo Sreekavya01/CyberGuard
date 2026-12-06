@@ -86,6 +86,11 @@ class URLhausClient:
 
     def __init__(self, session=None):
         self.session = session or requests.Session()
+        if session is None:
+            # The local proxy inherited by this process is unavailable. Keep
+            # proxy use opt-in for URLhaus only; TLS verification remains
+            # explicit through certifi in fetch_recent().
+            self.session.trust_env = settings.URLHAUS_USE_PROXY
 
     def fetch_recent(self, limit=None, deadline=None):
         auth_key = settings.ABUSECH_AUTH_KEY.strip()

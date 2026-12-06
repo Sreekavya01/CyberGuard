@@ -10,7 +10,7 @@ from app.routes.urlhaus import urlhaus_bp
 
 def create_app():
     app = Flask(__name__)
-    CORS(app, resources={r"/api/*": {"origins": [settings.FRONTEND_ORIGIN]}})
+    CORS(app, resources={r"/api/*": {"origins": list(settings.FRONTEND_ORIGINS)}})
     app.register_blueprint(health_bp)
     app.register_blueprint(classification_bp)
     app.register_blueprint(alerts_bp)

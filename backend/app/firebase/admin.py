@@ -1,7 +1,37 @@
+import logging
+import os
+
 from firebase_admin import auth, credentials, firestore, get_app, initialize_app
+from google.auth import exceptions as google_auth_exceptions
 from google.auth.transport.requests import Request as GoogleAuthRequest
 
 from app.config import settings
+
+
+logger = logging.getLogger(__name__)
+
+
+def _configure_firebase_auth_no_proxy():
+    """Keep Firebase Auth requests off an unavailable local proxy.
+
+    The Admin SDK uses requests internally for certificate retrieval and the
+    revoked-token user lookup.  Preserve any existing proxy bypasses and add
+    only the Firebase hosts; all other application HTTP traffic is unchanged.
+    """
+    configured_hosts = {
+        host.strip()
+        for host in settings.FIREBASE_AUTH_NO_PROXY.split(",")
+        if host.strip()
+    }
+    existing_hosts = {
+        host.strip()
+        for host in os.environ.get("NO_PROXY", "").split(",")
+        if host.strip()
+    }
+    merged_hosts = existing_hosts | configured_hosts
+    if merged_hosts:
+        os.environ["NO_PROXY"] = ",".join(sorted(merged_hosts))
+        os.environ["no_proxy"] = os.environ["NO_PROXY"]
 
 
 class _TimedGoogleAuthRequest(GoogleAuthRequest):
@@ -64,6 +94,19 @@ class FirebaseAuthenticationError(RuntimeError):
     """Raised when a request does not contain a verifiable Firebase ID token."""
 
 
+def _verification_error_category(error):
+    """Return a safe, non-sensitive category for a Firebase verification error."""
+    if isinstance(error, auth.ExpiredIdTokenError):
+        return "expired_token"
+    if isinstance(error, auth.RevokedIdTokenError):
+        return "revoked_token"
+    if isinstance(error, auth.InvalidIdTokenError):
+        return "invalid_token"
+    if isinstance(error, (auth.CertificateFetchError, google_auth_exceptions.RefreshError)):
+        return "firebase_auth_service_unavailable"
+    return "verification_failed"
+
+
 def verify_request_token(authorization_header):
     """Verify a Firebase ID token from an Authorization: Bearer header."""
     if not authorization_header:
@@ -82,9 +125,36 @@ def verify_request_token(authorization_header):
             "Firebase Admin SDK could not initialize. Check the local service-account configuration."
         ) from error
 
+    _configure_firebase_auth_no_proxy()
     try:
-        return auth.verify_id_token(token.strip(), app=firebase_app)
-    except Exception as error:
+        return auth.verify_id_token(token.strip(), app=firebase_app, check_revoked=True)
+    except (auth.ExpiredIdTokenError, auth.RevokedIdTokenError, auth.InvalidIdTokenError) as error:
+        category = _verification_error_category(error)
+        logger.warning(
+            "Firebase ID token verification rejected category=%s exception_class=%s",
+            category,
+            type(error).__name__,
+        )
         raise FirebaseAuthenticationError(
-            "The Firebase ID token is missing, expired, or invalid. Sign in again and retry."
+            "The Firebase ID token is missing, expired, revoked, or invalid. Sign in again and retry."
+        ) from error
+    except (auth.CertificateFetchError, google_auth_exceptions.RefreshError) as error:
+        category = _verification_error_category(error)
+        logger.error(
+            "Firebase ID token verification unavailable category=%s exception_class=%s",
+            category,
+            type(error).__name__,
+        )
+        raise FirebaseConfigurationError(
+            "Firebase Auth verification is temporarily unavailable. Try again later."
+        ) from error
+    except Exception as error:
+        category = _verification_error_category(error)
+        logger.error(
+            "Firebase ID token verification failed category=%s exception_class=%s",
+            category,
+            type(error).__name__,
+        )
+        raise FirebaseAuthenticationError(
+            "The Firebase ID token is missing, expired, revoked, or invalid. Sign in again and retry."
         ) from error

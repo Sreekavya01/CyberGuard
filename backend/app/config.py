@@ -13,13 +13,23 @@ class Settings:
     PORT = int(getenv("BACKEND_PORT", "5000"))
     DEBUG = getenv("BACKEND_DEBUG", "false").lower() == "true"
     FRONTEND_ORIGIN = getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+    FRONTEND_ORIGINS = tuple(
+        origin.strip().rstrip("/")
+        for origin in getenv("FRONTEND_ORIGINS", FRONTEND_ORIGIN).split(",")
+        if origin.strip()
+    )
     FIREBASE_PROJECT_ID = getenv("FIREBASE_PROJECT_ID", "")
     FIREBASE_CREDENTIALS_PATH = getenv("FIREBASE_CREDENTIALS_PATH", "")
+    FIREBASE_AUTH_NO_PROXY = getenv(
+        "FIREBASE_AUTH_NO_PROXY",
+        "www.googleapis.com,identitytoolkit.googleapis.com",
+    )
     ABUSECH_AUTH_KEY = getenv("ABUSECH_AUTH_KEY", "")
     URLHAUS_API_URL = getenv(
         "URLHAUS_API_URL",
         "https://urlhaus-api.abuse.ch/v1/urls/recent/limit/{limit}/",
     )
+    URLHAUS_USE_PROXY = getenv("URLHAUS_USE_PROXY", "false").lower() == "true"
     URLHAUS_TIMEOUT_SECONDS = int(getenv("URLHAUS_TIMEOUT_SECONDS", "30"))
     URLHAUS_MAX_RECORDS = int(getenv("URLHAUS_MAX_RECORDS", "100"))
     URLHAUS_CONNECT_TIMEOUT_SECONDS = int(getenv("URLHAUS_CONNECT_TIMEOUT_SECONDS", "10"))

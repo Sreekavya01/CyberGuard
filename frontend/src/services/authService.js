@@ -115,3 +115,19 @@ export function subscribeToAuthState(callback) {
 export function getCurrentUser() {
   return auth?.currentUser ?? null
 }
+
+export async function getCurrentUserIdToken(user = getCurrentUser()) {
+  if (!user) {
+    throw new Error('Your Firebase session is missing. Please sign in again before using this feature.')
+  }
+
+  try {
+    // Always ask Firebase for a fresh token. Firebase returns the cached token
+    // when it is still valid and refreshes it when it is expired or near expiry.
+    const token = await user.getIdToken(true)
+    if (!token) throw new Error('Firebase returned an empty ID token.')
+    return token
+  } catch {
+    throw new Error('Your Firebase session has expired or could not be refreshed. Please sign in again.')
+  }
+}
