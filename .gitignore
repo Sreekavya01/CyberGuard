@@ -20,4 +20,5 @@ generated-secrets/
 backend/__pycache__/
 backend/**/__pycache__/
 backend/**/*.py[cod]
+backend/artifacts/*.joblib
 firestore-debug.log

@@ -6,12 +6,10 @@ This folder contains the CyberGuard Flask backend, machine-learning training pip
 
 The backend is a Flask API for the CyberGuard React dashboard. It validates Firebase ID tokens before classification and persists only valid model results to the private Firestore `threats` collection. The `/api/health` endpoint is available without authentication and reports whether Firebase Admin credentials and a model artifact are configured.
 
-The current workspace has **no validated six-category model artifact**, so inference is intentionally unavailable. The available datasets do not justify training one: the UCI corpus contributes Spam only; the Figshare collection is a mixed spam/phishing corpus and two large files currently fail the existing pandas parser; and `Cybersecurity_Dataset.csv` contains repeated synthetic/example descriptions. No accuracy, confidence, or severity result is claimed.
+The current workspace has **no validated four-category model artifact**, so inference is intentionally unavailable. The available approved data contributes Spam only; Phishing, Malware and Ransomware remain gated by privacy, provenance or licensing review. No accuracy, confidence, or severity result is claimed.
 
-The six-category taxonomy remains part of the project contract:
+The four-category taxonomy remains part of the project contract:
 
-- DDoS
-- Botnets
 - Malware
 - Phishing
 - Spam
@@ -44,11 +42,11 @@ Provide a real CSV file with two columns named `text` and `category`:
 
 ```csv
 text,category
-<real cybersecurity text>,DDoS
+<real cybersecurity text>,Malware
 <real cybersecurity text>,Malware
 ```
 
-The example rows above are placeholders for the file format only; do not train on them. Text must be non-empty and categories must match one of the six supported labels. Category matching is case-insensitive and surrounding whitespace is removed. Rows with missing text/category or unsupported categories are dropped and reported. All six categories and enough examples per category are required for the project classifier's stratified train/test split; a practical dataset should contain substantially more rows.
+The example rows above are placeholders for the file format only; do not train on them. Text must be non-empty and categories must match one of the four supported labels. Category matching is case-insensitive and surrounding whitespace is removed. Rows with missing text/category or unsupported categories are dropped and reported. All four categories and enough examples per category are required for the project classifier's stratified train/test split; a practical dataset should contain substantially more rows.
 
 ## Acquire and prepare real labelled text
 
@@ -58,7 +56,7 @@ See [`backend/data/README.md`](data/README.md) for source links, exact local pat
 python backend\scripts\prepare_dataset.py backend\data\dataset_manifest.json
 ```
 
-Do not run the trainer until the preparation report says `ready_for_training: true`. The default trainer also blocks incomplete six-category datasets. The `--allow-partial-categories` option is reserved for separate experiments and is not suitable for the CyberGuard six-class model.
+Do not run the trainer until the preparation report says `ready_for_training: true`. The default trainer also blocks incomplete four-category datasets. The `--allow-partial-categories` option is reserved for separate experiments and is not suitable for the CyberGuard four-class model.
 
 ## Train and evaluate
 
@@ -79,7 +77,7 @@ python backend\scripts\train_classifier.py C:\path\to\dataset.csv `
   --output backend\artifacts\threat_classifier.joblib
 ```
 
-On success, the command prints the dataset cleaning report, accuracy, macro precision, macro recall, macro F1-score, per-category report, and the six-by-six confusion matrix. The joblib artifact is written under `backend\artifacts\` and is ignored by Git. If no real dataset is supplied, training stops with an error and no metrics are claimed.
+On success, the command prints the dataset cleaning report, accuracy, macro precision, macro recall, macro F1-score, per-category report, and the four-by-four confusion matrix. The joblib artifact is written under `backend\artifacts\` and is ignored by Git. If no real dataset is supplied, training stops with an error and no metrics are claimed.
 
 ## Run the API
 

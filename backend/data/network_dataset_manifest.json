@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "sources": {
+    "botnets": {
+      "dataset": "CTU-13 Scenario 1 / CTU-Malware-Capture-Botnet-42",
+      "source_url": "https://mcfp.felk.cvut.cz/publicDatasets/CTU-Malware-Capture-Botnet-42/detailed-bidirectional-flow-labels/capture20110810.binetflow",
+      "landing_page": "https://www.stratosphereips.org/datasets-ctu13/",
+      "license": "CC BY",
+      "citation": "Garcia, Grill, Stiborek and Zunino, An empirical comparison of botnet detection methods, Computers & Security, 2014.",
+      "local_file": "data/raw/ctu13_botnet42.binetflow",
+      "label_rule": "From-Botnet -> Botnets; From-Normal -> Benign; To-* and Background excluded",
+      "checksum": "Downloaded from official source; source ETag 170b7e97-50de0fa50fbc0"
+    }
+  },
+  "preprocessing": {
+    "deduplicate": "Exact row duplicates removed before splitting",
+    "pipeline": "Median-imputed/scaled numerical features plus most-frequent-imputed one-hot categorical features and RandomForestClassifier",
+    "leakage_controls": "Botnets use chronological 80/20 split with identifiers removed",
+    "existing_models_modified": false
+  }
+}

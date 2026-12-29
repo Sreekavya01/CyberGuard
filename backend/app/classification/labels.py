@@ -1,6 +1,4 @@
 THREAT_CATEGORIES = (
-    "DDoS",
-    "Botnets",
     "Malware",
     "Phishing",
     "Spam",

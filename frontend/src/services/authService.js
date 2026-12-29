@@ -2,7 +2,7 @@ import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
   linkWithCredential,
-  onAuthStateChanged,
+  onIdTokenChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -37,7 +37,14 @@ export function getAuthErrorMessage(error) {
     'auth/invalid-api-key': 'The Firebase API key is invalid for this project. Copy the web app configuration again from Firebase Console > Project settings > Your apps.',
     'auth/api-key-not-valid': 'The Firebase API key is not valid for this project. Copy the web app configuration again from Firebase Console > Project settings > Your apps.',
     'auth/project-not-found': 'The configured Firebase project was not found. Verify VITE_FIREBASE_PROJECT_ID and the web app configuration.',
-    'auth/unauthorized-domain': 'This local domain is not authorized for Firebase Authentication. Add localhost under Authentication > Settings > Authorized domains.',
+    'auth/unauthorized-domain': 'This app domain is not authorized for Firebase Authentication. Add the current domain under Authentication > Settings > Authorized domains.',
+    'auth/missing-continue-uri': 'Firebase is missing the password reset email destination. Check Authentication > Templates > Password reset in Firebase Console.',
+    'auth/invalid-continue-uri': 'Firebase rejected the password reset email configuration. Check Authentication > Templates > Password reset in Firebase Console.',
+    'auth/unauthorized-continue-uri': 'Firebase rejected the password reset email configuration. Check Authentication > Settings > Authorized domains and Authentication > Templates > Password reset.',
+    'auth/missing-email': 'The signed-in Firebase account does not have a registered email address.',
+    'auth/quota-exceeded': 'Firebase temporarily blocked password reset emails because the email quota was exceeded. Try again later.',
+    'auth/user-disabled': 'This Firebase account is disabled. Contact an administrator before requesting a reset.',
+    'auth/internal-error': 'Firebase could not process the password reset request. Check the Firebase Authentication email configuration and try again.',
     'auth/weak-password': 'Choose a stronger password with at least 6 characters.',
     'auth/popup-closed-by-user': 'The Google sign-in window was closed before completing sign-in.',
     'auth/popup-blocked': 'Your browser blocked the Google sign-in window. Allow popups and try again.',
@@ -67,6 +74,14 @@ export async function signInWithGoogle() {
 
 export async function sendPasswordReset(email) {
   return sendPasswordResetEmail(requireFirebaseAuth(), normalizeEmail(email))
+}
+
+export async function sendPasswordResetForCurrentUser() {
+  const firebaseAuth = requireFirebaseAuth()
+  const email = normalizeEmail(firebaseAuth.currentUser?.email || '')
+  if (!email) throw new Error('The signed-in Firebase account does not have a registered email address.')
+  await sendPasswordResetEmail(firebaseAuth, email)
+  return email
 }
 
 export function getProviderIds(user = getCurrentUser()) {
@@ -109,25 +124,31 @@ export function subscribeToAuthState(callback) {
     return () => {}
   }
 
-  return onAuthStateChanged(auth, callback)
+  return onIdTokenChanged(auth, callback)
 }
 
 export function getCurrentUser() {
   return auth?.currentUser ?? null
 }
 
-export async function getCurrentUserIdToken(user = getCurrentUser()) {
+export async function getCurrentUserIdToken(user = getCurrentUser(), forceRefresh = false) {
   if (!user) {
     throw new Error('Your Firebase session is missing. Please sign in again before using this feature.')
   }
 
   try {
-    // Always ask Firebase for a fresh token. Firebase returns the cached token
-    // when it is still valid and refreshes it when it is expired or near expiry.
-    const token = await user.getIdToken(true)
+    // Let Firebase use its valid cached token and refresh automatically when
+    // required. A forced refresh is reserved for a server-side 401 retry.
+    const timeout = new Promise((_, reject) => {
+      window.setTimeout(() => reject(new Error('Firebase ID-token refresh timed out.')), 10000)
+    })
+    const token = await Promise.race([user.getIdToken(forceRefresh), timeout])
     if (!token) throw new Error('Firebase returned an empty ID token.')
     return token
-  } catch {
+  } catch (error) {
+    if (error?.message === 'Firebase ID-token refresh timed out.') {
+      throw new Error('Firebase token refresh could not reach Firebase Auth. Check the network or proxy, then retry.')
+    }
     throw new Error('Your Firebase session has expired or could not be refreshed. Please sign in again.')
   }
 }

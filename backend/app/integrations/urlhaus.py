@@ -167,8 +167,21 @@ class URLhausThreatStore:
         return f"urlhaus-{hashlib.sha256(identity.encode('utf-8')).hexdigest()}"
 
     @staticmethod
-    def alert_id(document_id):
+    def legacy_alert_id(document_id):
         return f"alert-{document_id}"
+
+    @staticmethod
+    def alert_id(document_id, record=None):
+        """Return an alert ID stable across threat-document reimports.
+
+        Existing callers without a source record retain the legacy ID so
+        migrations and duplicate checks remain backwards compatible.
+        """
+        if not record:
+            return URLhausThreatStore.legacy_alert_id(document_id)
+        external_id = record.get("urlhaus_id") or record.get("externalId")
+        identity = f"urlhaus:{external_id}" if external_id not in (None, "") else f"urlhaus:url:{record['url']}"
+        return f"alert-{hashlib.sha256(str(identity).casefold().encode('utf-8')).hexdigest()}"
 
     @staticmethod
     def _document(record):
@@ -190,10 +203,12 @@ class URLhausThreatStore:
 
     @staticmethod
     def _alert_document(record, threat_document_id):
+        severity = record.get("severity") or "Unknown"
         return {
             "title": "New URLhaus malware URL observed",
             "detail": f"URLhaus observed a malware-distribution URL on {record.get('host') or record['url']}",
-            "priority": "Unknown",
+            "priority": severity,
+            "severity": severity,
             "read": False,
             "source": "URLhaus",
             "category": "Malware",
@@ -207,10 +222,12 @@ class URLhausThreatStore:
     def _alert_document_from_threat(threat_document_id, threat):
         """Build the existing alert schema from an already stored URLhaus threat."""
         host = threat.get("host") or threat.get("malwareUrl") or "the stored URLhaus record"
+        severity = threat.get("severity") or threat.get("priority") or "Unknown"
         return {
             "title": "New URLhaus malware URL observed",
             "detail": f"URLhaus observed a malware-distribution URL on {host}",
-            "priority": "Unknown",
+            "priority": severity,
+            "severity": severity,
             "read": False,
             "source": "URLhaus",
             "category": threat.get("category") or "Malware",
@@ -240,14 +257,19 @@ class URLhausThreatStore:
                 unique[document_id] = record
 
         references = {document_id: client.collection("threats").document(document_id) for document_id in unique}
-        alert_references = {document_id: client.collection("alerts").document(self.alert_id(document_id)) for document_id in unique}
+        alert_references = {document_id: client.collection("alerts").document(self.alert_id(document_id, record)) for document_id, record in unique.items()}
+        legacy_alert_references = {document_id: client.collection("alerts").document(self.legacy_alert_id(document_id)) for document_id in unique}
         read_started = time.monotonic()
         try:
-            requested_references = list(references.values()) + list(alert_references.values())
+            requested_references = list(references.values()) + list(alert_references.values()) + list(legacy_alert_references.values())
             snapshots = client.get_all(requested_references, timeout=_remaining_timeout(deadline, settings.FIRESTORE_READ_TIMEOUT_SECONDS))
             snapshots_by_id = {snapshot.id: snapshot for snapshot in snapshots}
             existing_threats = {document_id for document_id in references if snapshots_by_id.get(document_id) and snapshots_by_id[document_id].exists}
-            existing_alerts = {reference.id for reference in alert_references.values() if snapshots_by_id.get(reference.id) and snapshots_by_id[reference.id].exists}
+            existing_alerts = {
+                document_id for document_id in unique
+                if (snapshots_by_id.get(alert_references[document_id].id) and snapshots_by_id[alert_references[document_id].id].exists)
+                or (snapshots_by_id.get(legacy_alert_references[document_id].id) and snapshots_by_id[legacy_alert_references[document_id].id].exists)
+            }
         except Exception as error:
             logger.warning("Firestore existence read failed details=%s elapsed_seconds=%.3f", _safe_exception_chain(error), time.monotonic() - read_started)
             raise FirestoreIngestionError("Firestore duplicate check failed before any URLhaus writes were confirmed.") from error
@@ -257,15 +279,21 @@ class URLhausThreatStore:
         missing_alerts = [
             (document_id, record)
             for document_id, record in unique.items()
-            if document_id in existing_threats and self.alert_id(document_id) not in existing_alerts
+            if document_id in existing_threats and document_id not in existing_alerts
         ]
         imported = 0
         alerts_imported = 0
         write_started = time.monotonic()
         batch_size = max(settings.FIRESTORE_BATCH_SIZE, 1)
         try:
-            alert_work = [(document_id, record, True) for document_id, record in pending]
-            alert_work.extend((document_id, record, False) for document_id, record in missing_alerts)
+            alert_work = []
+            alert_work_ids = set()
+            for document_id, record in [*[(document_id, record) for document_id, record in pending], *missing_alerts]:
+                alert_reference_id = alert_references[document_id].id
+                if alert_reference_id in alert_work_ids:
+                    continue
+                alert_work_ids.add(alert_reference_id)
+                alert_work.append((document_id, record, document_id in {item[0] for item in pending}))
             for offset in range(0, len(alert_work), batch_size):
                 chunk = alert_work[offset:offset + batch_size]
                 batch = client.batch()
@@ -284,7 +312,7 @@ class URLhausThreatStore:
             raise FirestoreIngestionError("Firestore did not confirm all URLhaus writes.") from error
         write_seconds = time.monotonic() - write_started
         duplicates = duplicate_count + len(existing_threats)
-        alert_duplicates = len(existing_alerts)
+        alert_duplicates = len(existing_alerts) + max(0, len(unique) - len(alert_work) - len(existing_alerts))
         logger.info("URLhaus Firestore ingestion confirmed imported=%s duplicates=%s alerts_imported=%s alert_duplicates=%s read_seconds=%.3f write_seconds=%.3f total_seconds=%.3f", imported, duplicates, alerts_imported, alert_duplicates, read_seconds, write_seconds, time.monotonic() - started)
         return {"imported": imported, "duplicates": duplicates, "alerts_imported": alerts_imported, "alert_duplicates": alert_duplicates, "firestore_read_seconds": round(read_seconds, 3), "firestore_write_seconds": round(write_seconds, 3)}
 
@@ -317,12 +345,16 @@ class URLhausThreatStore:
             return {"candidates": 0, "missing_alerts": 0, "created": 0, "dry_run": dry_run, "seconds": round(time.monotonic() - started, 3)}
 
         alert_references = {
-            document_id: client.collection("alerts").document(self.alert_id(document_id))
+            document_id: client.collection("alerts").document(self.alert_id(document_id, threat))
+            for document_id, threat in candidates.items()
+        }
+        legacy_alert_references = {
+            document_id: client.collection("alerts").document(self.legacy_alert_id(document_id))
             for document_id in candidates
         }
         try:
             snapshots = client.get_all(
-                list(alert_references.values()),
+                [*alert_references.values(), *legacy_alert_references.values()],
                 timeout=_remaining_timeout(deadline, settings.FIRESTORE_READ_TIMEOUT_SECONDS),
             )
             existing_alert_ids = {snapshot.id for snapshot in snapshots if snapshot.exists}
@@ -333,7 +365,7 @@ class URLhausThreatStore:
         missing = [
             (document_id, candidates[document_id])
             for document_id in candidates
-            if self.alert_id(document_id) not in existing_alert_ids
+            if alert_references[document_id].id not in existing_alert_ids and legacy_alert_references[document_id].id not in existing_alert_ids
         ]
         created = 0
         if not dry_run:

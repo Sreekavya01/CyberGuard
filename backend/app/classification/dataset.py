@@ -70,7 +70,7 @@ def load_dataset(csv_path, text_column="text", category_column="category", requi
         missing_categories = [category for category in THREAT_CATEGORIES if category not in present_categories]
         if missing_categories:
             raise DatasetValidationError(
-                "All six CyberGuard categories are required for the project classifier. "
+            "All four CyberGuard categories are required for the project classifier. "
                 f"Missing: {', '.join(missing_categories)}"
             )
 

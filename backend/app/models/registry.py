@@ -29,7 +29,7 @@ class ModelRegistry:
         if not isinstance(bundle, dict) or "pipeline" not in bundle or "labels" not in bundle:
             raise ValueError("The model artifact is invalid. Expected a pipeline and labels bundle.")
         if not isinstance(bundle["labels"], (list, tuple)) or tuple(bundle["labels"]) != THREAT_CATEGORIES:
-            raise ValueError("The model artifact does not use the six supported CyberGuard categories.")
+            raise ValueError("The model artifact does not use the four supported CyberGuard categories.")
         if not callable(getattr(bundle["pipeline"], "predict", None)):
             raise ValueError("The model artifact does not contain a usable prediction pipeline.")
         self.model = bundle["pipeline"]

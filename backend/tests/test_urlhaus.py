@@ -7,6 +7,9 @@ from app import create_app
 from app.config import settings
 from app.firebase.admin import FirebaseAuthenticationError, verify_request_token
 from app.integrations.urlhaus import URLhausClient, URLhausConfigurationError, URLhausThreatStore, ingest_recent_urlhaus_records
+from app.experimental_classification import ExperimentalClassificationService, ExperimentalModelError
+from app.experimental_malware import ExperimentalMalwareService, ExperimentalMalwareModelError
+from app.emerging_analysis import analyze_emerging_documents
 
 
 class FakeResponse:
@@ -85,6 +88,299 @@ class FakeFirestoreClient:
 
 
 class URLhausTests(unittest.TestCase):
+    def test_emerging_analysis_rejects_unverified_and_duplicate_records(self):
+        records = [{"source": "Manual", "text": "not URLhaus", "externalId": "x", "externalSource": "Manual", "malwareUrl": "https://example.test/a"}]
+        result = analyze_emerging_documents(records)
+        self.assertEqual(result["analysis_status"], "insufficient_data")
+        self.assertEqual(result["excluded_records"]["unverified_source"], 1)
+
+    def test_emerging_analysis_accepts_frontend_prepared_text_field(self):
+        records = []
+        for index in range(30):
+            theme = "powershell downloader" if index < 15 else "javascript exploit"
+            records.append({
+                "id": f"frontend-{index}",
+                "text": f"verified URLhaus {theme} incident{index}",
+                "source": "URLhaus",
+                "externalSource": "URLhaus",
+                "externalId": index,
+                "malwareUrl": f"https://example.test/frontend/{index}",
+                "observedAt": f"2026-02-{(index % 10) + 1:02d}T00:00:00+00:00",
+            })
+        result = analyze_emerging_documents(records)
+        self.assertEqual(result["analysis_status"], "available")
+        self.assertEqual(result["documents_analyzed"], 30)
+
+    def test_emerging_analysis_keeps_summary_threat_and_tags_fields(self):
+        records = []
+        for index in range(30):
+            records.append({
+                "id": f"legacy-{index}",
+                "source": "URLhaus",
+                "externalSource": "URLhaus",
+                "externalId": 100 + index,
+                "malwareUrl": f"https://example.test/legacy/{index}",
+                "summary": f"URLhaus malware incident{index}",
+                "threat": "malware_download",
+                "tags": ["powershell", "botnet"] if index % 2 else ["javascript", "exploit"],
+                "detectionDate": f"2026-03-{(index % 10) + 1:02d}T00:00:00+00:00",
+            })
+        result = analyze_emerging_documents(records)
+        self.assertEqual(result["analysis_status"], "available")
+        self.assertEqual(result["documents_analyzed"], 30)
+
+    def test_emerging_analysis_counts_duplicate_descriptions(self):
+        records = []
+        for index in range(30):
+            theme = "powershell downloader" if index < 15 else "javascript exploit"
+            records.append({
+                "id": f"duplicate-check-{index}",
+                "text": "same powershell downloader description" if index in (0, 1) else f"{theme} unique incident{index}",
+                "source": "URLhaus",
+                "externalSource": "URLhaus",
+                "externalId": 200 + index,
+                "malwareUrl": f"https://example.test/duplicates/{index}",
+            })
+        result = analyze_emerging_documents(records)
+        self.assertEqual(result["analysis_status"], "insufficient_data")
+        self.assertEqual(result["documents_analyzed"], 29)
+        self.assertEqual(result["excluded_records"]["duplicate_text"], 1)
+
+    def test_emerging_analysis_runs_lda_and_nmf_on_verified_descriptions(self):
+        records = []
+        for index in range(30):
+            theme = "powershell downloader" if index < 20 else "javascript exploit"
+            records.append({
+                "id": f"urlhaus-{index}",
+                "source": "URLhaus",
+                "externalSource": "URLhaus",
+                "externalId": index,
+                "malwareUrl": f"https://example.test/{index}",
+                "summary": f"URLhaus malware download {theme} payload host incident{index}",
+                "detectionDate": f"2026-01-{(index % 10) + 1:02d}T00:00:00+00:00",
+            })
+        result = analyze_emerging_documents(records)
+        self.assertEqual(result["analysis_status"], "available")
+        self.assertEqual([model["model"] for model in result["models"]], ["LDA", "NMF"])
+        self.assertEqual(result["documents_analyzed"], 30)
+        for model in result["models"]:
+            for topic in model["topics"]:
+                self.assertEqual(topic["model"] if "model" in topic else model["model"], model["model"])
+                self.assertIsInstance(topic["terms"], list)
+        for signal in result["potential_increasing_topics"]:
+            self.assertIn(signal["model"], {"LDA", "NMF"})
+            self.assertIsInstance(signal["topic_id"], int)
+            self.assertIsInstance(signal["terms"], list)
+            self.assertEqual(signal["status"], "potential_increase")
+
+    def test_emerging_analysis_route_requires_authentication(self):
+        response = create_app().test_client().post("/api/emerging/analyze", json={"documents": []})
+        self.assertEqual(response.status_code, 401)
+
+    def test_emerging_analysis_route_accepts_authenticated_documents(self):
+        with patch("app.routes.emerging.verify_request_token", return_value={"uid": "test-user"}), patch(
+            "app.routes.emerging.analyze_emerging_documents",
+            return_value={"analysis_status": "insufficient_data", "documents_analyzed": 0},
+        ):
+            response = create_app().test_client().post(
+                "/api/emerging/analyze",
+                json={"documents": []},
+                headers={"Authorization": "Bearer test-token"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["analysis_status"], "insufficient_data")
+
+    def test_emerging_analysis_route_passes_frontend_prepared_payload_to_analysis(self):
+        documents = [{
+            "id": f"frontend-route-{index}",
+            "text": f"verified URLhaus incident {index}",
+            "source": "URLhaus",
+            "externalSource": "URLhaus",
+            "externalId": index,
+            "malwareUrl": f"https://example.test/route/{index}",
+            "observedAt": "2026-12-08T00:00:00Z",
+        } for index in range(30)]
+        with patch("app.routes.emerging.verify_request_token", return_value={"uid": "test-user"}), patch(
+            "app.routes.emerging.analyze_emerging_documents",
+            return_value={"analysis_status": "available", "documents_analyzed": 30},
+        ) as analyze:
+            response = create_app().test_client().post(
+                "/api/emerging/analyze",
+                json={"documents": documents},
+                headers={"Authorization": "Bearer test-token"},
+            )
+        self.assertEqual(response.status_code, 200)
+        analyze.assert_called_once_with(documents)
+
+    def test_experimental_malware_detector_maps_background_to_abstain(self):
+        class FakePipeline:
+            def predict(self, _texts):
+                return ["Background"]
+
+            def decision_function(self, _texts):
+                return [-0.14]
+
+        service = ExperimentalMalwareService("unused.joblib")
+        service._bundle = {"pipeline": FakePipeline(), "labels": ["Malware", "Background"]}
+        result = service.classify("ordinary message")
+        self.assertEqual(result["category"], "Unknown/Abstain")
+        self.assertTrue(result["abstained"])
+        self.assertFalse(result["confidence_supported"])
+
+    def test_experimental_malware_detector_rejects_unsupported_label(self):
+        class FakePipeline:
+            def predict(self, _texts):
+                return ["Ransomware"]
+
+            def decision_function(self, _texts):
+                return [1.0]
+
+        service = ExperimentalMalwareService("unused.joblib")
+        service._bundle = {"pipeline": FakePipeline(), "labels": ["Malware", "Background"]}
+        with self.assertRaises(ExperimentalMalwareModelError):
+            service.classify("encrypted files")
+
+    def test_experimental_malware_endpoint_requires_authentication_and_rejects_empty(self):
+        client = create_app().test_client()
+        self.assertEqual(client.post("/api/experimental/malware-classify", json={"text": " "}).status_code, 400)
+        self.assertEqual(client.post("/api/experimental/malware-classify", json={"text": "message"}).status_code, 401)
+
+    def test_experimental_classifier_returns_only_supported_categories(self):
+        class FakePipeline:
+            def predict(self, _texts):
+                return ["Phishing"]
+
+            def decision_function(self, _texts):
+                return [-0.8]
+
+        service = ExperimentalClassificationService("unused.joblib")
+        service._bundle = {"pipeline": FakePipeline(), "labels": ["Phishing", "Spam"]}
+        result = service.classify("Your account needs urgent verification")
+        self.assertEqual(result["category"], "Phishing")
+        self.assertEqual(result["supported_categories"], ["Phishing", "Spam", "Unknown/Abstain"])
+        self.assertFalse(result["confidence_supported"])
+
+    def test_experimental_classifier_abstains_on_ambiguous_margin(self):
+        class FakePipeline:
+            def predict(self, _texts):
+                return ["Spam"]
+
+            def decision_function(self, _texts):
+                return [0.05]
+
+        service = ExperimentalClassificationService("unused.joblib")
+        service._bundle = {"pipeline": FakePipeline(), "labels": ["Phishing", "Spam"]}
+        result = service.classify("Hello there")
+        self.assertEqual(result["category"], "Unknown/Abstain")
+        self.assertTrue(result["abstained"])
+
+    def test_experimental_classifier_rejects_unsupported_category(self):
+        class FakePipeline:
+            def predict(self, _texts):
+                return ["Malware"]
+
+        service = ExperimentalClassificationService("unused.joblib")
+        service._bundle = {"pipeline": FakePipeline(), "labels": ["Phishing", "Spam"]}
+        with self.assertRaises(ExperimentalModelError):
+            service.classify("encoded payload execution")
+
+    def test_experimental_endpoint_accepts_phishing_and_does_not_persist(self):
+        with patch("app.routes.experimental_classification.verify_request_token", return_value={"uid": "test-user"}), patch(
+            "app.routes.experimental_classification.ExperimentalClassificationService.classify",
+            return_value={
+                "category": "Spam",
+                "model_name": "Experimental Phishing-Spam TF-IDF LinearSVC",
+                "supported_categories": ["Phishing", "Spam"],
+                "confidence_supported": False,
+                "experimental": True,
+            },
+        ):
+            response = create_app().test_client().post(
+                "/api/experimental/classify",
+                json={"text": "limited time offer"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["category"], "Spam")
+        self.assertTrue(response.get_json()["experimental"])
+        self.assertNotIn("stored", response.get_json())
+
+    def test_experimental_endpoint_rejects_empty_and_oversized_text(self):
+        client = create_app().test_client()
+        empty = client.post("/api/experimental/classify", json={"text": "  "})
+        self.assertEqual(empty.status_code, 400)
+        invalid_json_shape = client.post("/api/experimental/classify", json=["message"])
+        self.assertEqual(invalid_json_shape.status_code, 400)
+        with patch.object(settings, "CLASSIFICATION_MAX_TEXT_LENGTH", 4):
+            oversized = client.post("/api/experimental/classify", json={"text": "12345"})
+        self.assertEqual(oversized.status_code, 400)
+
+    def test_experimental_endpoint_handles_missing_model(self):
+        with patch("app.routes.experimental_classification.verify_request_token", return_value={"uid": "test-user"}), patch(
+            "app.routes.experimental_classification.ExperimentalClassificationService.classify",
+            side_effect=FileNotFoundError("missing experimental artifact"),
+        ):
+            response = create_app().test_client().post(
+                "/api/experimental/classify",
+                json={"text": "message"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["model_status"], "not_available")
+
+    def test_experimental_endpoint_requires_authentication(self):
+        response = create_app().test_client().post("/api/experimental/classify", json={"text": "message"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_health_reports_both_experimental_artifact_statuses(self):
+        response = create_app().test_client().get("/api/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("experimental_models", response.get_json())
+
+    def test_malware_endpoint_uses_malware_service(self):
+        with patch("app.routes.experimental_classification.verify_request_token", return_value={"uid": "test-user"}), patch(
+            "app.routes.experimental_classification.ExperimentalMalwareService.classify",
+            return_value={"category": "Malware", "experimental": True, "confidence_supported": False},
+        ) as classify:
+            response = create_app().test_client().post(
+                "/api/experimental/malware-classify",
+                json={"text": "encoded payload execution"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["category"], "Malware")
+        classify.assert_called_once_with("encoded payload execution")
+
+    def test_experimental_endpoints_share_authenticated_route_policy(self):
+        with patch("app.routes.experimental_classification.verify_request_token", return_value={"uid": "test-user"}), patch(
+            "app.routes.experimental_classification.ExperimentalClassificationService.classify",
+            return_value={"category": "Phishing", "experimental": True},
+        ), patch(
+            "app.routes.experimental_classification.ExperimentalMalwareService.classify",
+            return_value={"category": "Malware", "experimental": True},
+        ):
+            client = create_app().test_client()
+            phishing_spam = client.post(
+                "/api/experimental/classify",
+                json={"text": "urgent account verification"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+            malware = client.post(
+                "/api/experimental/malware-classify",
+                json={"text": "encoded payload execution"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+        self.assertEqual(phishing_spam.status_code, 200)
+        self.assertEqual(malware.status_code, 200)
+        self.assertEqual(malware.get_json()["category"], "Malware")
+
+        unauthenticated = create_app().test_client().post(
+            "/api/experimental/malware-classify",
+            json={"text": "encoded payload execution"},
+        )
+        self.assertEqual(unauthenticated.status_code, 401)
+
     def test_urlhaus_client_bypasses_inherited_proxy_by_default(self):
         client = URLhausClient()
         self.assertFalse(client.session.trust_env)
@@ -243,6 +539,14 @@ class URLhausTests(unittest.TestCase):
         self.assertEqual(result["alerts_imported"], 0)
         self.assertEqual(len(client.batch_instance.created), 0)
 
+    def test_alert_identity_is_stable_for_source_and_external_threat_id(self):
+        first = {"url": "https://one.example/a", "urlhaus_id": 77, "threat": "malware_download"}
+        second = {"url": "https://two.example/b", "urlhaus_id": 77, "threat": "malware_download"}
+        self.assertEqual(URLhausThreatStore.alert_id("threat-a", first), URLhausThreatStore.alert_id("threat-b", second))
+        document = URLhausThreatStore._alert_document(first, "threat-a")
+        self.assertEqual(document["severity"], "Unknown")
+        self.assertEqual(document["priority"], "Unknown")
+
     def test_firestore_store_creates_alert_for_existing_threat_without_alert(self):
         record = {"url": "https://example.test/a", "threat": "malware_download", "urlhaus_id": 1}
         threat_id = URLhausThreatStore.document_id(record)
@@ -252,7 +556,7 @@ class URLhausTests(unittest.TestCase):
         self.assertEqual(result["duplicates"], 1)
         self.assertEqual(result["alerts_imported"], 1)
         self.assertEqual(len(client.batch_instance.created), 1)
-        self.assertEqual(client.batch_instance.created[0][0].id, URLhausThreatStore.alert_id(threat_id))
+        self.assertEqual(client.batch_instance.created[0][0].id, URLhausThreatStore.alert_id(threat_id, record))
 
     def test_backfill_dry_run_reports_missing_alert_without_writing(self):
         threat_id = "urlhaus-existing"
@@ -302,6 +606,34 @@ class URLhausTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(reference.updated["read"])
         self.assertIn("updatedAt", reference.updated)
+
+    def test_save_threat_note_updates_existing_authenticated_threat(self):
+        class FakeThreatReference:
+            def __init__(self):
+                self.updated = None
+
+            def get(self):
+                return FakeSnapshot("threat-note", True, {"source": "URLhaus"})
+
+            def update(self, values):
+                self.updated = values
+
+        reference = FakeThreatReference()
+        fake_client = type(
+            "FakeThreatClient",
+            (),
+            {"collection": lambda self, _name: type("FakeThreatCollection", (), {"document": lambda self, _id: reference})()},
+        )()
+        with patch("app.routes.alerts.verify_request_token", return_value={"uid": "test-user"}), patch("app.routes.alerts.get_firestore_client", return_value=fake_client):
+            response = create_app().test_client().patch(
+                "/api/threats/threat-note/note",
+                json={"note": "Follow up with the source owner."},
+                headers={"Authorization": "Bearer test-token"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["threat_id"], "threat-note")
+        self.assertEqual(reference.updated["analystNote"], "Follow up with the source owner.")
+        self.assertIn("analystNoteUpdatedAt", reference.updated)
 
 
 if __name__ == "__main__":

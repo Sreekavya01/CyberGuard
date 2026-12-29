@@ -4,6 +4,43 @@
   flex: none;
 }
 
+/* The header navigation control remains available at every viewport. Keep it
+   visually distinct in both themes without changing sidebar behavior. */
+.menu-toggle {
+  display: grid;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: #9fdff0;
+  background: #10283d;
+  border: 1px solid #294963;
+}
+
+.menu-toggle:hover,
+.menu-toggle:focus-visible {
+  background: #183b56;
+  color: #fff;
+  border-color: #43d9ff;
+}
+
+html[data-theme="light"] {
+  --sidebar: 252px;
+}
+
+html[data-theme="light"] .menu-toggle {
+  color: #17344d;
+  background: #e4f1f8;
+  border-color: #b8cfdd;
+}
+
+html[data-theme="light"] .menu-toggle:hover,
+html[data-theme="light"] .menu-toggle:focus-visible {
+  color: #0f293e;
+  background: #d6eaf4;
+  border-color: #719db4;
+}
+
 /* Dashboard-wide date selection was removed; page-specific filters remain available. */
 .date-menu {
   display: none !important;

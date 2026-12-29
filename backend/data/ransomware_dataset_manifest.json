@@ -1,0 +1,27 @@
+{
+  "dataset": "MLRan",
+  "source_url": "https://github.com/jeevan-samagar/MLRan",
+  "upstream_dataset_url": "https://github.com/faithfulco/mlran/tree/main/6_experiments/FS_MLRan_Datasets",
+  "license": "MIT repository license; attribution/citation requested by the authors",
+  "citation": "Onwuegbuche, F. C., Olaoluwa, A., Jurcut, A. D., & Pasquale, L. (2025). MLRan: A Behavioural Dataset for Ransomware Analysis and Detection.",
+  "accessed": "2026-12-11",
+  "raw_binaries_downloaded": false,
+  "files": {
+    "MLRan_X_train_RFE.csv": "3905 rows, 483 selected behavioural features plus published labels",
+    "MLRan_X_test_RFE.csv": "975 rows, 483 selected behavioural features plus published labels",
+    "MLRan_labels.csv": "4880 sample labels",
+    "mlran_dataset_metadata.csv": "4880 sample metadata records"
+  },
+  "labels": {"sample_type": {"0": "goodware/Benign", "1": "ransomware/Ransomware"}},
+  "cleaning": [
+    "Removed duplicate SHA-256 records.",
+    "Removed exact duplicate feature rows globally before training and testing.",
+    "Used only the 483 published numerical RFE features; excluded IDs, family labels and other metadata from features.",
+    "Used the published train/test partition and a stratified validation split from the cleaned training partition."
+  ],
+  "limitations": [
+    "The repository's reduced feature data is accessible, but the original raw feature space and raw binaries are not distributed.",
+    "The reported test split is a dataset-specific benchmark and is not an independent operational evaluation.",
+    "The published ransomware partitions share 33 families, so this evaluation does not claim unseen-family generalization."
+  ]
+}

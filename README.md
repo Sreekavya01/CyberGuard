@@ -4,7 +4,7 @@ Real-Time Automated Cyber Threat Classification and Emerging Threat Detection Fr
 
 ## Project overview
 
-CyberGuard is a dark React dashboard backed by Flask, Firebase Authentication, and Firestore. It presents six intended threat categories—DDoS, Botnets, Malware, Phishing, Spam, and Ransomware—and provides an authenticated path for classifying text and saving valid results to Firestore.
+CyberGuard is a dark React dashboard backed by Flask, Firebase Authentication, and Firestore. It presents four intended text-threat categories—Malware, Phishing, Spam, and Ransomware—and provides an authenticated path for classifying text and saving valid results to Firestore.
 
 ## Architecture
 
@@ -62,7 +62,7 @@ No original raw dataset is modified. The manifest is not expanded with unverifie
 
 ## ML status and evaluation
 
-No validated six-category model artifact is currently available. Therefore no model accuracy, confidence, or severity result is claimed. The API intentionally returns `503 model_status: not_trained` instead of producing a fallback or keyword-based prediction. Train only after a genuine, provenance-preserving, six-category dataset passes validation.
+No validated four-category model artifact is currently available. Therefore no model accuracy, confidence, or severity result is claimed. The API intentionally returns `503 model_status: not_trained` instead of producing a fallback or keyword-based prediction. Train only after a genuine, provenance-preserving, four-category dataset passes validation.
 
 ## Completed MVP features
 
@@ -75,7 +75,7 @@ No validated six-category model artifact is currently available. Therefore no mo
 
 ## Incomplete or intentionally deferred
 
-- Six-category model training and evaluation: blocked by unavailable valid training data.
+- Four-category model training and evaluation: blocked by unavailable valid training data.
 - External intelligence connectors: demonstration-only.
 - Live emerging-threat intelligence: not connected; only Firestore record summaries are implemented.
 - Firestore cloud read/write end-to-end verification: Admin initialization is locally verified, but a live collection read requires reachable Firebase network access and valid deployed rules.
@@ -146,7 +146,7 @@ Invoke-RestMethod https://<deployed-backend-domain>/api/health
 ```
 
 Confirm the response reports `status: ok`. The ML section must remain
-`not_trained` until a genuine six-category dataset has been validated and a
+`not_trained` until a genuine four-category dataset has been validated and a
 real model artifact has been trained and evaluated. Sign in to the frontend and
 verify authenticated Firestore reads. Test classification only after a validated
 model exists; test URLhaus ingestion with an authenticated user and confirm the

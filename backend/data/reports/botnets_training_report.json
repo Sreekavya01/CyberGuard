@@ -1,0 +1,74 @@
+{
+  "category": "Botnets",
+  "artifact": "C:\\Users\\sreek\\OneDrive\\Desktop\\CyberThreatDetectionr\\backend\\artifacts\\botnets_network.joblib",
+  "trained_at": "2026-12-11T04:41:52.278733+00:00",
+  "dataset": {
+    "source": "C:\\Users\\sreek\\OneDrive\\Desktop\\CyberThreatDetectionr\\backend\\data\\raw\\ctu13_botnet42.binetflow",
+    "raw_rows": 71219,
+    "clean_rows": 71219,
+    "deduplicated": true,
+    "label_basis": "CTU-13 official From-Botnet vs From-Normal flows",
+    "split": "chronological 80/20",
+    "max_rows_per_class": 60000
+  },
+  "metrics": {
+    "accuracy": 0.9429233361415332,
+    "precision_macro": 0.9252641499781598,
+    "recall_macro": 0.9479198805972706,
+    "f1_macro": 0.9351446935611564,
+    "classification_report": {
+      "Benign": {
+        "precision": 0.868916155419223,
+        "recall": 0.9610947749377968,
+        "f1-score": 0.9126839222425088,
+        "support": 4421.0
+      },
+      "Botnets": {
+        "precision": 0.9816121445370964,
+        "recall": 0.9347449862567444,
+        "f1-score": 0.9576054648798039,
+        "support": 9823.0
+      },
+      "accuracy": 0.9429233361415332,
+      "macro avg": {
+        "precision": 0.9252641499781598,
+        "recall": 0.9479198805972706,
+        "f1-score": 0.9351446935611564,
+        "support": 14244.0
+      },
+      "weighted avg": {
+        "precision": 0.9466339805459341,
+        "recall": 0.9429233361415332,
+        "f1-score": 0.943662882739992,
+        "support": 14244.0
+      }
+    },
+    "confusion_matrix": [
+      [
+        4249,
+        172
+      ],
+      [
+        641,
+        9182
+      ]
+    ],
+    "labels": [
+      "Benign",
+      "Botnets"
+    ],
+    "train_rows": 56975,
+    "test_rows": 14244,
+    "feature_columns": [
+      "Dur",
+      "protocol",
+      "direction",
+      "state",
+      "sTos",
+      "dTos",
+      "TotPkts",
+      "TotBytes",
+      "SrcBytes"
+    ]
+  }
+}

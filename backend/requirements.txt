@@ -5,6 +5,7 @@ python-dotenv>=1.0,<2
 certifi>=2024.2,<2027
 requests>=2.31,<3
 firebase-admin>=6.5,<8
+google-genai>=3.8,<4
 numpy>=1.26,<3
 pandas>=2.2,<3
 scikit-learn>=1.5,<2

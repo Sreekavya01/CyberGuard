@@ -77,6 +77,11 @@ def get_firestore_client():
     firebase_app = get_firebase_app()
     app_credential = firebase_app.credential.get_credential()
     if not app_credential.valid:
+        # The Admin credential refresh uses Google's OAuth token endpoint too.
+        # Apply the same Firebase-host proxy bypass used by ID-token checks
+        # before refreshing, otherwise a dead local proxy can make Firestore
+        # reads fail even when the service-account file is valid.
+        _configure_firebase_auth_no_proxy()
         try:
             app_credential.refresh(_TimedGoogleAuthRequest())
         except Exception as error:

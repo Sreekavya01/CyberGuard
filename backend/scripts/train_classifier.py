@@ -23,7 +23,7 @@ def main():
     parser.add_argument(
         "--allow-partial-categories",
         action="store_true",
-        help="Opt out of the six-category project validation for a separate experiment.",
+        help="Opt out of the four-category project validation for a separate experiment.",
     )
     args = parser.parse_args()
 

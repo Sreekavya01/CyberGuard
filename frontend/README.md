@@ -44,4 +44,4 @@ The browser contains only Firebase web-app identifiers. Firebase Admin credentia
 
 ## Current ML limitation
 
-The six intended categories remain visible in the UI: DDoS, Botnets, Malware, Phishing, Spam, and Ransomware. No validated six-category model is currently available. UCI SMS contributes Spam only; the Figshare email collection is mixed spam/phishing and needs explicit label policy; and the local Cybersecurity_Dataset.csv is synthetic/example-like. No model accuracy is displayed or claimed.
+The five intended categories remain visible in the UI: Botnets, Malware, Phishing, Spam, and Ransomware. UCI SMS contributes Spam only; the Figshare email collection is mixed spam/phishing and needs explicit label policy; and the local Cybersecurity_Dataset.csv is synthetic/example-like. No model accuracy is displayed or claimed.

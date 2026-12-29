@@ -1,6 +1,8 @@
 from flask import Blueprint, jsonify, request
 
 from app.classification.service import ModelConfigurationError, ThreatClassificationService
+from app.network_classification import NetworkClassificationService, NetworkModelError
+from app.ransomware_classification import RansomwareClassificationService, RansomwareModelError
 from app.config import settings
 from app.firebase.admin import (
     FirebaseAuthenticationError,
@@ -11,6 +13,55 @@ from app.firebase.threats import FirestoreWriteError, ThreatStore
 
 
 classification_bp = Blueprint("classification", __name__)
+
+
+@classification_bp.post("/api/classify/ransomware")
+def classify_ransomware_features():
+    """Classify one MLRan-compatible behavioral feature object without Firestore writes."""
+    payload = request.get_json(silent=True) or {}
+    features = payload.get("features")
+    if not isinstance(features, dict) or not features:
+        return jsonify({"error": "features must be a non-empty object."}), 400
+    try:
+        verify_request_token(request.headers.get("Authorization"))
+    except FirebaseAuthenticationError as error:
+        return jsonify({"error": str(error)}), 401
+    except FirebaseConfigurationError as error:
+        return jsonify({"error": str(error), "firebase_status": "not_configured"}), 503
+    try:
+        return jsonify(RansomwareClassificationService().classify(features)), 200
+    except FileNotFoundError as error:
+        return jsonify({"error": str(error), "model_status": "not_trained"}), 503
+    except RansomwareModelError as error:
+        return jsonify({"error": str(error), "model_status": "invalid"}), 503
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+
+@classification_bp.post("/api/classify/network")
+def classify_network_features():
+    """Classify one network-flow feature object without writing to Firestore."""
+    payload = request.get_json(silent=True) or {}
+    category = payload.get("category")
+    features = payload.get("features")
+    if category != "Botnets":
+        return jsonify({"error": "category must be Botnets."}), 400
+    if not isinstance(features, dict) or not features:
+        return jsonify({"error": "features must be a non-empty object."}), 400
+    try:
+        verify_request_token(request.headers.get("Authorization"))
+    except FirebaseAuthenticationError as error:
+        return jsonify({"error": str(error)}), 401
+    except FirebaseConfigurationError as error:
+        return jsonify({"error": str(error), "firebase_status": "not_configured"}), 503
+    try:
+        return jsonify(NetworkClassificationService(category).classify(features)), 200
+    except FileNotFoundError as error:
+        return jsonify({"error": str(error), "model_status": "not_trained"}), 503
+    except NetworkModelError as error:
+        return jsonify({"error": str(error), "model_status": "invalid"}), 503
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
 
 
 @classification_bp.post("/api/classify")
