@@ -1,1 +1,1 @@
-web: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 wsgi:app
+web: python scripts/extract_approved_dataset.py && APPROVED_TRAINING_DATASET_PATH=/tmp/threat_text_master.csv gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 wsgi:app
