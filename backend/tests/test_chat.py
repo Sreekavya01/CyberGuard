@@ -7,13 +7,13 @@ from app import create_app
 from app.chat import ChatConfigurationError, GeminiChatService
 
 
-class FakeModels:
+class FakeInteractions:
     def __init__(self, response=None, error=None):
         self.response = response
         self.error = error
         self.calls = []
 
-    def generate_content(self, **kwargs):
+    def create(self, **kwargs):
         self.calls.append(kwargs)
         if self.error:
             raise self.error
@@ -21,8 +21,8 @@ class FakeModels:
 
 
 class FakeClient:
-    def __init__(self, models):
-        self.models = models
+    def __init__(self, interactions):
+        self.interactions = interactions
         self.close_calls = 0
 
     def close(self):
@@ -42,8 +42,8 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(client.post("/api/chat", json={"message": "ok", "history": [{"role": "system", "content": "x"}]}).status_code, 400)
 
     def test_service_uses_configured_model_system_instruction_and_history(self):
-        models = FakeModels(SimpleNamespace(text="Phishing is a social-engineering technique."))
-        client = FakeClient(models)
+        interactions = FakeInteractions(SimpleNamespace(output_text="Phishing is a social-engineering technique."))
+        client = FakeClient(interactions)
         with patch("app.chat.settings.GEMINI_API_KEY", "test-key"), patch(
             "app.chat.settings.GEMINI_MODEL", "gemini-test-flash"
         ):
@@ -52,17 +52,17 @@ class ChatTests(unittest.TestCase):
                 "What should I do next?",
             )
         self.assertEqual(result["model"], "gemini-test-flash")
-        call = models.calls[0]
+        call = interactions.calls[0]
         self.assertEqual(call["model"], "gemini-test-flash")
-        self.assertIn("Cybersecurity Intelligence Assistant", call["config"].system_instruction)
-        self.assertEqual([item.role for item in call["contents"]], ["user", "model", "user"])
+        self.assertIn("Cybersecurity Intelligence Assistant", call["system_instruction"])
+        self.assertEqual([item["type"] for item in call["input"]], ["user_input", "model_output", "user_input"])
         self.assertEqual(client.close_calls, 1)
 
     def test_sequential_requests_create_and_close_distinct_clients(self):
         clients = []
 
         def client_factory():
-            client = FakeClient(FakeModels(SimpleNamespace(text="safe response")))
+            client = FakeClient(FakeInteractions(SimpleNamespace(output_text="safe response")))
             clients.append(client)
             return client
 
@@ -80,7 +80,7 @@ class ChatTests(unittest.TestCase):
                 self.close_calls += 1
                 raise RuntimeError("cleanup failed for secret-test-key")
 
-        client = CleanupFailingClient(FakeModels(SimpleNamespace(text="still safe")))
+        client = CleanupFailingClient(FakeInteractions(SimpleNamespace(output_text="still safe")))
         with patch("app.chat.settings.GEMINI_API_KEY", "secret-test-key"), self.assertLogs(
             "app.chat", level=logging.WARNING
         ) as logs:
@@ -116,8 +116,8 @@ class ChatTests(unittest.TestCase):
     def test_provider_error_logs_status_and_safe_message_without_api_key(self):
         api_key = "secret-test-key"
         error = RuntimeError(f"provider rejected key {api_key}: model unavailable")
-        models = FakeModels(error=error)
-        client = FakeClient(models)
+        interactions = FakeInteractions(error=error)
+        client = FakeClient(interactions)
         with patch("app.chat.settings.GEMINI_API_KEY", api_key), self.assertLogs(
             "app.chat", level=logging.WARNING
         ) as logs:
@@ -129,10 +129,18 @@ class ChatTests(unittest.TestCase):
     def test_provider_rate_limit_status_is_returned_as_rate_limited(self):
         error = RuntimeError("quota exceeded")
         error.status_code = 429
-        models = FakeModels(error=error)
+        interactions = FakeInteractions(error=error)
         with patch("app.chat.settings.GEMINI_API_KEY", "secret-test-key"):
             with self.assertRaisesRegex(Exception, "rate limit reached"):
-                GeminiChatService(client_factory=lambda: FakeClient(models)).generate([], "hello")
+                GeminiChatService(client_factory=lambda: FakeClient(interactions)).generate([], "hello")
+
+    def test_unavailable_model_is_reported_without_exposing_provider_details(self):
+        error = RuntimeError("model gemini-2.5-flash not found")
+        error.status_code = 404
+        interactions = FakeInteractions(error=error)
+        with patch("app.chat.settings.GEMINI_API_KEY", "secret-test-key"):
+            with self.assertRaisesRegex(Exception, "configured Gemini model is unavailable"):
+                GeminiChatService(client_factory=lambda: FakeClient(interactions)).generate([], "hello")
 
 
 if __name__ == "__main__":

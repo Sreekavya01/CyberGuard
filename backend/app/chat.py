@@ -4,7 +4,6 @@ import logging
 from typing import Any
 
 from google import genai
-from google.genai import types
 
 from app.config import settings
 
@@ -59,12 +58,17 @@ def _is_status(status_code, *values):
     return status_code in values or str(status_code).upper() in {str(value).upper() for value in values}
 
 
-def _history_contents(history):
-    contents = []
+def _history_input(history):
+    conversation = []
     for item in history:
-        role = "model" if item["role"] in {"assistant", "model"} else "user"
-        contents.append(types.Content(role=role, parts=[types.Part.from_text(text=item["content"])]))
-    return contents
+        role = "model_output" if item["role"] in {"assistant", "model"} else "user_input"
+        conversation.append(
+            {
+                "type": role,
+                "content": [{"type": "text", "text": item["content"]}],
+            }
+        )
+    return conversation
 
 
 class GeminiChatService:
@@ -77,19 +81,19 @@ class GeminiChatService:
         self.client_factory = client_factory or (lambda: genai.Client(api_key=settings.GEMINI_API_KEY))
 
     def generate(self, history, message):
-        contents = _history_contents(history)
-        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=message)]))
+        conversation = _history_input(history)
+        conversation.append({"type": "user_input", "content": [{"type": "text", "text": message}]})
         client = None
         try:
             client = self.client_factory()
-            response = client.models.generate_content(
+            response = client.interactions.create(
                 model=settings.GEMINI_MODEL,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_INSTRUCTION,
-                    temperature=0.2,
-                    max_output_tokens=settings.CHAT_MAX_OUTPUT_TOKENS,
-                ),
+                input=conversation,
+                system_instruction=SYSTEM_INSTRUCTION,
+                generation_config={
+                    "temperature": 0.2,
+                    "max_output_tokens": settings.CHAT_MAX_OUTPUT_TOKENS,
+                },
             )
         except Exception as error:
             status_code, provider_message = _provider_error_details(error)
@@ -104,6 +108,8 @@ class GeminiChatService:
                 raise ChatProviderError("Gemini rate limit reached. Please wait and try again.", "rate_limited") from error
             if _is_status(status_code, 401, 403, "UNAUTHENTICATED", "PERMISSION_DENIED"):
                 raise ChatProviderError("Gemini rejected the backend API configuration.", "provider_auth_failed") from error
+            if _is_status(status_code, 404, "NOT_FOUND"):
+                raise ChatProviderError("The configured Gemini model is unavailable.", "model_unavailable") from error
             raise ChatProviderError("Gemini is temporarily unavailable. Please try again later.", "provider_unavailable") from error
         finally:
             if client is not None:
@@ -118,7 +124,7 @@ class GeminiChatService:
                         _provider_error_details(close_error)[1],
                     )
 
-        reply = getattr(response, "text", None)
+        reply = getattr(response, "output_text", None)
         if not isinstance(reply, str) or not reply.strip():
             raise ChatProviderError("Gemini returned no usable assistant response.", "empty_response")
         return {"reply": reply.strip(), "model": settings.GEMINI_MODEL, "assistant": "CyberGuard Cybersecurity Intelligence Assistant"}
