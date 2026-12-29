@@ -332,10 +332,12 @@ class URLhausTests(unittest.TestCase):
         response = create_app().test_client().post("/api/experimental/classify", json={"text": "message"})
         self.assertEqual(response.status_code, 401)
 
-    def test_health_reports_both_experimental_artifact_statuses(self):
+    def test_health_reports_model_statuses_and_returns_success(self):
         response = create_app().test_client().get("/api/health")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("experimental_models", response.get_json())
+        payload = response.get_json()
+        self.assertIn("experimental_models", payload)
+        self.assertIn("Ransomware", payload["category_models"])
 
     def test_malware_endpoint_uses_malware_service(self):
         with patch("app.routes.experimental_classification.verify_request_token", return_value={"uid": "test-user"}), patch(

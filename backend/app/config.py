@@ -98,7 +98,6 @@ class Settings:
         return path if path.is_absolute() else (BACKEND_ROOT / path).resolve()
 
     @classmethod
-    @classmethod
     def ransomware_model_artifact_file(cls):
         path = Path(cls.RANSOMWARE_MODEL_ARTIFACT_PATH)
         return path if path.is_absolute() else (BACKEND_ROOT / path).resolve()
